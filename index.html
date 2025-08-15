@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RNA Dilution Calculator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .result-card, .history-item {
+            transition: all 0.3s ease-in-out;
+        }
+        .result-card {
+            transform: translateY(20px);
+            opacity: 0;
+        }
+        .result-card.visible {
+            transform: translateY(0);
+            opacity: 1;
+        }
+        .history-item {
+            border-left-width: 4px;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 py-12 px-4">
+
+    <!-- Changed grid classes here for side-by-side layout on extra large screens -->
+    <div class="w-full max-w-screen-2xl mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        <!-- Calculators will be inserted here by JavaScript -->
+    </div>
+
+    <template id="calculator-template">
+        <div class="flex flex-col space-y-6">
+            <!-- Main Calculator Card -->
+            <div class="calculator-content bg-white rounded-xl shadow-lg p-6">
+                
+                <!-- Header -->
+                <div class="text-center mb-6">
+                    <h1 class="text-2xl font-bold text-gray-800">Calculator <span class="calculator-id"></span></h1>
+                    <p class="text-gray-500 mt-1 text-sm">RNA Dilution Protocol</p>
+                </div>
+
+                <!-- Input Section -->
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 mb-1">RNA ID</label>
+                        <input type="text" class="rna-id w-full px-3 py-2 text-sm text-gray-700 bg-gray-50 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="e.g., Sample-01A">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 mb-1">Initial Conc. (ng/µL)</label>
+                        <input type="number" class="initial-concentration w-full px-3 py-2 text-sm text-gray-700 bg-gray-50 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="e.g., 1500">
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">Final Conc. (µg/mL)</label>
+                            <input type="number" value="4" class="final-concentration w-full px-3 py-2 text-sm text-gray-700 bg-gray-50 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">Final Vol. (mL)</label>
+                            <input type="number" value="4" class="final-volume w-full px-3 py-2 text-sm text-gray-700 bg-gray-50 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Results Section -->
+                <div class="results-container mt-6"></div>
+                <div class="error-message mt-4 text-center text-red-500 font-medium text-sm"></div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex items-center justify-center gap-4">
+                <button class="copy-button px-4 py-2 text-sm bg-gray-600 text-white font-semibold rounded-lg shadow-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-opacity-75 transition">Copy</button>
+                <button class="pdf-button px-4 py-2 text-sm bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-75 transition">Save PDF</button>
+            </div>
+
+            <!-- History Section -->
+            <div class="bg-white rounded-xl shadow-lg p-6">
+                <h2 class="text-xl font-bold text-gray-800 text-center mb-4">History</h2>
+                <div class="history-log space-y-3 max-h-64 overflow-y-auto pr-2"></div>
+            </div>
+        </div>
+    </template>
+
+    <script>
+        class RnaCalculator {
+            constructor(containerElement, id) {
+                this.container = containerElement;
+                this.id = id;
+                this.calculationHistory = [];
+                this.MAX_HISTORY_ENTRIES = 20;
+                this.localStorageKey = `rnaCalcHistory_${this.id}`;
+
+                // --- DOM Element Selection ---
+                this.container.querySelector('.calculator-id').textContent = id;
+                this.calculatorContent = this.container.querySelector('.calculator-content');
+                this.rnaIdInput = this.container.querySelector('.rna-id');
+                this.initialConcentrationInput = this.container.querySelector('.initial-concentration');
+                this.finalConcentrationInput = this.container.querySelector('.final-concentration');
+                this.finalVolumeInput = this.container.querySelector('.final-volume');
+                this.resultsContainer = this.container.querySelector('.results-container');
+                this.errorMessage = this.container.querySelector('.error-message');
+                this.historyLogContainer = this.container.querySelector('.history-log');
+                this.copyButton = this.container.querySelector('.copy-button');
+                this.pdfButton = this.container.querySelector('.pdf-button');
+
+                this.init();
+            }
+
+            init() {
+                this.loadHistoryFromLocalStorage();
+                this.renderHistory();
+                this.addEventListeners();
+            }
+
+            addEventListeners() {
+                this.initialConcentrationInput.addEventListener('input', () => this.calculateDilution());
+                this.finalConcentrationInput.addEventListener('input', () => this.calculateDilution());
+                this.finalVolumeInput.addEventListener('input', () => this.calculateDilution());
+                this.copyButton.addEventListener('click', () => this.copyContentToClipboard());
+                this.pdfButton.addEventListener('click', () => this.saveAsPDF());
+            }
+
+            calculateDilution() {
+                this.resultsContainer.innerHTML = '';
+                this.errorMessage.textContent = '';
+                
+                const initialConc = parseFloat(this.initialConcentrationInput.value);
+                const finalConc = parseFloat(this.finalConcentrationInput.value);
+                const finalVol = parseFloat(this.finalVolumeInput.value);
+
+                if (isNaN(initialConc) || initialConc <= 0) {
+                    if (this.initialConcentrationInput.value !== '') this.errorMessage.textContent = 'Invalid initial concentration.';
+                    return;
+                }
+                if (isNaN(finalConc) || isNaN(finalVol) || finalConc <= 0 || finalVol <= 0) {
+                    this.errorMessage.textContent = 'Invalid final parameters.';
+                    return;
+                }
+
+                const c1_ug_per_ul = initialConc / 1000;
+                const c2_ug_per_ul = finalConc / 1000;
+                const v2_ul = finalVol * 1000;
+
+                if (c1_ug_per_ul <= c2_ug_per_ul) {
+                    this.errorMessage.textContent = 'Initial must be > final conc.';
+                    return;
+                }
+                
+                const v1_ul = (c2_ug_per_ul * v2_ul) / c1_ug_per_ul;
+                const bufferVol_ul = v2_ul - v1_ul;
+
+                this.displayResults(v1_ul, bufferVol_ul);
+                
+                const historyEntry = {
+                    id: this.rnaIdInput.value || 'N/A',
+                    initialConc, finalConc, finalVol,
+                    rnaVol: v1_ul, bufferVol: bufferVol_ul,
+                    timestamp: new Date().toISOString()
+                };
+                this.addToHistory(historyEntry);
+            }
+
+            displayResults(rnaVolume, bufferVolume) {
+                const resultHTML = `
+                    <div class="bg-blue-50 border-l-4 border-blue-500 p-4 rounded-lg result-card">
+                        <h3 class="text-base font-semibold text-gray-800 mb-3">Protocol</h3>
+                        <div class="space-y-2 text-gray-700 text-sm">
+                            <div class="flex justify-between items-center"><span>RNA Stock:</span><span class="font-bold text-blue-600 text-lg">${rnaVolume.toFixed(2)} µL</span></div>
+                            <div class="flex justify-between items-center"><span>Buffer:</span><span class="font-bold text-blue-600 text-lg">${bufferVolume.toFixed(2)} µL</span></div>
+                            <hr class="my-2 border-t border-blue-200"><div class="flex justify-between items-center text-xs"><span>Total Volume:</span><span class="font-semibold">${(rnaVolume + bufferVolume).toFixed(0)} µL</span></div>
+                        </div>
+                    </div>`;
+                this.resultsContainer.innerHTML = resultHTML;
+                setTimeout(() => this.resultsContainer.querySelector('.result-card')?.classList.add('visible'), 10);
+            }
+
+            renderHistory() {
+                this.historyLogContainer.innerHTML = '';
+                if (this.calculationHistory.length === 0) {
+                    this.historyLogContainer.innerHTML = `<p class="text-center text-gray-500 text-sm">No calculations yet.</p>`;
+                    return;
+                }
+                this.calculationHistory.forEach(entry => {
+                    const date = new Date(entry.timestamp);
+                    const historyItemHTML = `
+                        <div class="bg-gray-50 border-gray-300 p-3 rounded-lg history-item text-xs">
+                            <p class="font-semibold text-gray-800">ID: ${entry.id}</p>
+                            <p class="text-gray-500 mt-1">
+                                ${entry.initialConc} ng/µL &rarr; ${entry.finalConc} µg/mL
+                            </p>
+                            <div class="font-medium mt-1 text-blue-700">
+                                ${entry.rnaVol.toFixed(2)}µL RNA + ${entry.bufferVol.toFixed(2)}µL Buffer
+                            </div>
+                        </div>`;
+                    this.historyLogContainer.innerHTML += historyItemHTML;
+                });
+            }
+
+            addToHistory(entry) {
+                this.calculationHistory.unshift(entry);
+                if (this.calculationHistory.length > this.MAX_HISTORY_ENTRIES) {
+                    this.calculationHistory.pop();
+                }
+                this.saveHistoryToLocalStorage();
+                this.renderHistory();
+            }
+
+            saveHistoryToLocalStorage() {
+                localStorage.setItem(this.localStorageKey, JSON.stringify(this.calculationHistory));
+            }
+
+            loadHistoryFromLocalStorage() {
+                const savedHistory = localStorage.getItem(this.localStorageKey);
+                if (savedHistory) {
+                    this.calculationHistory = JSON.parse(savedHistory);
+                }
+            }
+            
+            copyContentToClipboard() {
+                const historyCardText = this.historyLogContainer.innerText;
+                let textToCopy = `RNA DILUTION CALCULATOR ${this.id}\n=========================\n\nINPUTS:\n- RNA ID: ${this.rnaIdInput.value || 'N/A'}\n- Initial Concentration: ${this.initialConcentrationInput.value} ng/µL\n- Final Concentration: ${this.finalConcentrationInput.value} µg/mL\n- Final Volume: ${this.finalVolumeInput.value} mL\n\n`;
+                const resultsText = this.resultsContainer.innerText;
+                if (resultsText) textToCopy += `RESULTS:\n${resultsText}\n\n`;
+                if (this.calculationHistory.length > 0) textToCopy += `HISTORY:\n=========================\n${historyCardText}`;
+                
+                const textArea = document.createElement('textarea');
+                textArea.value = textToCopy;
+                document.body.appendChild(textArea);
+                textArea.select();
+                document.execCommand('copy');
+                document.body.removeChild(textArea);
+
+                const originalText = this.copyButton.textContent;
+                this.copyButton.textContent = 'Copied!';
+                this.copyButton.classList.add('bg-green-500', 'hover:bg-green-600');
+                setTimeout(() => {
+                    this.copyButton.textContent = originalText;
+                    this.copyButton.classList.remove('bg-green-500', 'hover:bg-green-600');
+                }, 2000);
+            }
+
+            saveAsPDF() {
+                const { jsPDF } = window.jspdf;
+                const originalText = this.pdfButton.textContent;
+                this.pdfButton.textContent = 'Generating...';
+
+                html2canvas(this.calculatorContent, { scale: 2 }).then(canvas => {
+                    const imgData = canvas.toDataURL('image/png');
+                    const pdf = new jsPDF('p', 'mm', 'a4');
+                    const pdfWidth = pdf.internal.pageSize.getWidth();
+                    const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+                    pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+                    const fileName = `RNA_Calc_${this.id}_${this.rnaIdInput.value || 'protocol'}.pdf`;
+                    pdf.save(fileName);
+                    this.pdfButton.textContent = originalText;
+                }).catch(err => {
+                    console.error("Error generating PDF:", err);
+                    this.pdfButton.textContent = 'Failed!';
+                    setTimeout(() => { this.pdfButton.textContent = originalText; }, 2000);
+                });
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const container = document.querySelector('.grid');
+            const template = document.getElementById('calculator-template');
+            for (let i = 1; i <= 4; i++) {
+                const clone = template.content.cloneNode(true);
+                container.appendChild(clone);
+                new RnaCalculator(container.lastElementChild, i);
+            }
+        });
+    </script>
+</body>
+</html>
